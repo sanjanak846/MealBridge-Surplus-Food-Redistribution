@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin - MealBridge</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="css/style.css" rel="stylesheet">
+</head>
+<body>
+<nav class="navbar navbar-mb px-3">
+  <span class="navbar-brand fw-bold">MealBridge <small class="fw-normal">/ Admin</small></span>
+  <span class="d-flex align-items-center gap-3">
+    <span class="navbar-text" id="userName"></span>
+    <button class="btn btn-outline-light btn-sm" onclick="logout()">Logout</button>
+  </span>
+</nav>
+
+<main class="container py-4">
+  <section class="row g-3 mb-4" id="statsRow"></section>
+  <div class="card shadow-sm mb-4"><div class="card-body">
+    <h6 class="mb-3">Donations by status</h6>
+    <div id="statusBars" class="vstack gap-2"></div>
+  </div></div>
+
+  <ul class="nav nav-tabs mb-3">
+    <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#assignPane" type="button">Assign volunteer <span class="badge text-bg-danger d-none" id="assignCount"></span></button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#donationsPane" type="button">Donations</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#requestsPane" type="button">Requests</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#usersPane" type="button">Users</button></li>
+  </ul>
+
+  <div class="tab-content">
+    <div class="tab-pane fade show active" id="assignPane"><div id="assignList" class="vstack gap-3"></div></div>
+    <div class="tab-pane fade" id="donationsPane"><div class="table-responsive"><table class="table table-sm align-middle bg-white shadow-sm"><thead><tr><th>#</th><th>Food</th><th>Donor</th><th>Qty</th><th>Expires</th><th>Status</th></tr></thead><tbody id="donationRows"></tbody></table></div></div>
+    <div class="tab-pane fade" id="requestsPane"><div class="table-responsive"><table class="table table-sm align-middle bg-white shadow-sm"><thead><tr><th>#</th><th>Food</th><th>NGO</th><th>Requested</th><th>Request</th><th>Delivery</th></tr></thead><tbody id="requestRows"></tbody></table></div></div>
+    <div class="tab-pane fade" id="usersPane"><div class="table-responsive"><table class="table table-sm align-middle bg-white shadow-sm"><thead><tr><th>#</th><th>Name</th><th>Email</th><th>Role</th><th>Phone</th><th>Active</th></tr></thead><tbody id="userRows"></tbody></table></div></div>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="js/app.js"></script>
+<script>
+  const $ = function (id) { return document.getElementById(id); };
+  let me = null;
+
+  (async function init() {
+    me = await requireRole('ADMIN');
+    if (!me) return;
+    loadAll();
+    setInterval(loadAll, 30000);
+  })();
+
+  async function loadAll() {
+    await guarded(async function () {
+      const results = await Promise.all([
+        api('/api/stats'), api('/api/admin/assignments/pending'), api('/api/admin/volunteers'),
+        api('/api/admin/donations'), api('/api/admin/requests'), api('/api/admin/users')
+      ]);
+      renderStats(results[0]);
+      renderAssign(results[1], results[2]);
+      renderDonations(results[3]);
+      renderRequests(results[4]);
+      renderUsers(results[5]);
+    });
+  }
+
+  function renderStats(s) {
+    const cards = [['Meals saved', s.mealsSaved], ['Waste reduced (est. kg)', s.wasteReducedKg], ['Total donations', s.totalDonations],
+                   ['Pending requests', s.pendingRequests], ['Completed deliveries', s.completedDeliveries]];
+    $('statsRow').innerHTML = cards.map(function (c) {
+      return '<div class="col-6 col-md"><div class="card stat-card shadow-sm h-100"><div class="card-body"><div class="num">' + esc(c[1]) +
+             '</div><div class="small-muted">' + esc(c[0]) + '</div></div></div></div>';
+    }).join('');
+    const total = Math.max(1, s.totalDonations);
+    $('statusBars').innerHTML = Object.keys(s.byStatus).map(function (k) {
+      const n = s.byStatus[k];
+      return '<div class="d-flex align-items-center gap-2"><div style="width:110px" class="small">' + esc(k.replace('_', ' ')) + '</div>' +
+             '<div class="progress flex-grow-1 status-bar"><div class="progress-bar bg-success" style="width:' + (100 * n / total) + '%"></div></div>' +
+             '<div style="width:30px" class="small text-end">' + esc(n) + '</div></div>';
+    }).join('');
+  }
+
+  function renderAssign(pending, vols) {
+    const badge = $('assignCount');
+    badge.textContent = pending.length; badge.classList.toggle('d-none', pending.length === 0);
+    const free = vols.filter(function (v) { return v.availability; });
+    if (!pending.length) { $('assignList').innerHTML = emptyState('No approved requests are waiting for a volunteer.'); return; }
+    const options = free.length
+      ? free.map(function (v) { return '<option value="' + esc(v.id) + '">' + esc(v.name) + (v.phone ? ' (' + esc(v.phone) + ')' : '') + '</option>'; }).join('')
+      : '<option value="">No volunteer available</option>';
+    $('assignList').innerHTML = pending.map(function (r) {
+      const d = r.donation;
+      return '<div class="card shadow-sm"><div class="card-body"><div class="row g-3 align-items-center">' +
+        '<div class="col-md-7"><strong class="food-name">' + esc(d.foodName) + '</strong> (' + esc(d.quantity) + ' servings) ' + riskBadge(d.riskLevel) +
+        '<div class="small">Pick up: ' + esc(d.donor.name) + ' &middot; ' + esc(d.address) + '</div>' +
+        '<div class="small">Deliver to: ' + esc(r.ngo.name) + (r.ngo.address ? ' &middot; ' + esc(r.ngo.address) : '') + '</div>' +
+        '<div class="small">Expires ' + fmtDateTime(d.expiryTime) + ' &middot; <strong data-expiry="' + esc(d.expiryTime) + '"></strong></div></div>' +
+        '<div class="col-md-5"><div class="input-group"><select class="form-select" id="vol' + r.id + '">' + options + '</select>' +
+        '<button class="btn btn-success" ' + (free.length ? '' : 'disabled') + ' onclick="assign(' + r.id + ')">Assign</button></div></div>' +
+        '</div></div></div>';
+    }).join('');
+    refreshCountdowns();
+  }
+
+  function assign(requestId) {
+    guarded(async function () {
+      const volunteerId = Number($('vol' + requestId).value);
+      if (!volunteerId) { toast('Choose a volunteer first.', 'warning'); return; }
+      await api('/api/admin/assign', { method: 'POST', body: { requestId: requestId, volunteerId: volunteerId } });
+      toast('Volunteer assigned. They will see the job on their page.');
+      loadAll();
+    });
+  }
+
+  function renderDonations(list) {
+    $('donationRows').innerHTML = list.map(function (d) {
+      return '<tr><td>' + esc(d.id) + '</td><td class="food-name">' + esc(d.foodName) + '</td><td>' + esc(d.donor.name) + '</td><td>' + esc(d.quantity) +
+             '</td><td>' + fmtDateTime(d.expiryTime) + '</td><td>' + statusBadge(d.status) + '</td></tr>';
+    }).join('') || '<tr><td colspan="6" class="text-center text-muted">No donations yet</td></tr>';
+  }
+
+  function renderRequests(list) {
+    $('requestRows').innerHTML = list.map(function (r) {
+      return '<tr><td>' + esc(r.id) + '</td><td class="food-name">' + esc(r.donation.foodName) + '</td><td>' + esc(r.ngo.name) + '</td><td>' + fmtDateTime(r.requestDate) +
+             '</td><td>' + statusBadge(r.status) + '</td><td>' + (r.delivery ? statusBadge(r.delivery.status) + ' ' + esc(r.delivery.volunteer.name) : '-') + '</td></tr>';
+    }).join('') || '<tr><td colspan="6" class="text-center text-muted">No requests yet</td></tr>';
+  }
+
+  function renderUsers(list) {
+    $('userRows').innerHTML = list.map(function (u) {
+      const toggle = u.role === 'ADMIN' ? '' :
+        '<div class="form-check form-switch"><input class="form-check-input" type="checkbox" ' + (u.active ? 'checked' : '') +
+        ' onchange="setActive(' + u.id + ', this.checked)" aria-label="Active"></div>';
+      return '<tr><td>' + esc(u.id) + '</td><td>' + esc(u.name) + '</td><td>' + esc(u.email) + '</td><td>' + esc(u.role) + '</td><td>' + esc(u.phone || '') + '</td><td>' + toggle + '</td></tr>';
+    }).join('');
+  }
+
+  function setActive(id, active) {
+    guarded(async function () {
+      await api('/api/admin/users/' + id + '/active', { method: 'PUT', body: { active: active } });
+      toast(active ? 'User enabled.' : 'User disabled.', 'info');
+      loadAll();
+    });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Donor - MealBridge</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="css/style.css" rel="stylesheet">
+</head>
+<body>
+<nav class="navbar navbar-mb px-3">
+  <span class="navbar-brand fw-bold">MealBridge <small class="fw-normal">/ Donor</small></span>
+  <span class="d-flex align-items-center gap-3">
+    <span class="navbar-text" id="userName"></span>
+    <button class="btn btn-outline-light btn-sm" onclick="logout()">Logout</button>
+  </span>
+</nav>
+
+<main class="container py-4">
+  <div class="row g-4">
+
+    <!-- ===== Post / edit donation ===== -->
+    <div class="col-lg-5">
+      <div class="card shadow-sm">
+        <div class="card-header bg-white fw-semibold" id="formTitle">Post a food donation</div>
+        <div class="card-body">
+          <form id="donationForm" class="vstack gap-3" novalidate>
+
+            <div id="imageBlock">
+              <label class="form-label" for="image">Photo of the food <span class="small-muted">(AI will suggest the name and type)</span></label>
+              <input class="form-control" type="file" id="image" accept="image/jpeg,image/png,image/webp,image/gif">
+              <div id="aiBox" class="mt-2"></div>
+            </div>
+
+            <div><label class="form-label" for="foodName">Food name</label>
+              <input class="form-control" id="foodName" maxlength="100" placeholder="e.g. Vegetable biryani"></div>
+
+            <div class="row g-3">
+              <div class="col-6"><label class="form-label" for="quantity">Quantity (servings)</label>
+                <input class="form-control" id="quantity" inputmode="numeric" placeholder="e.g. 25"></div>
+              <div class="col-6"><label class="form-label" for="foodType">Food type</label>
+                <select class="form-select" id="foodType">
+                  <option value="COOKED_MEAL">Cooked meal</option>
+                  <option value="BAKERY">Bakery</option>
+                  <option value="PACKAGED">Packaged food</option>
+                  <option value="FRUITS_VEGETABLES">Fruits &amp; vegetables</option>
+                  <option value="OTHER">Other</option>
+                </select></div>
+            </div>
+
+            <div><label class="form-label" for="expiryTime">Best before / expiry</label>
+              <input class="form-control" type="datetime-local" id="expiryTime">
+              <div id="riskPreview" class="mt-2 small"></div></div>
+
+            <div><label class="form-label" for="address">Pickup address</label>
+              <input class="form-control" id="address" maxlength="255" placeholder="e.g. VIT Chennai Hostel Block C"></div>
+
+            <div class="d-flex align-items-center gap-2 flex-wrap" id="locBlock">
+              <button class="btn btn-outline-success btn-sm" type="button" id="locBtn">Use my location</button>
+              <span class="small-muted" id="locStatus">Needed so NGOs can find you.</span>
+            </div>
+
+            <div class="d-flex gap-2">
+              <button class="btn btn-success flex-grow-1" type="submit" id="submitBtn">Post donation</button>
+              <button class="btn btn-outline-secondary d-none" type="button" id="cancelEditBtn">Cancel edit</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Lists ===== -->
+    <div class="col-lg-7">
+      <ul class="nav nav-tabs mb-3">
+        <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#minePane" type="button">My donations</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#incomingPane" type="button">Requests from NGOs <span class="badge text-bg-danger d-none" id="pendingCount"></span></button></li>
+      </ul>
+      <div class="tab-content">
+        <div class="tab-pane fade show active" id="minePane"><div id="myList" class="vstack gap-3"></div></div>
+        <div class="tab-pane fade" id="incomingPane"><div id="incomingList" class="vstack gap-3"></div></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="js/app.js"></script>
+<script>
+  let me = null, lat = null, lng = null, editingId = null, aiNote = null, riskTimer = null;
+  const $ = function (id) { return document.getElementById(id); };
+
+  function nowLocalInput(offsetHours) {
+    const d = new Date(Date.now() + offsetHours * 3600000 - new Date().getTimezoneOffset() * 60000);
+    return d.toISOString().slice(0, 16);
+  }
+
+  (async function init() {
+    me = await requireRole('DONOR');
+    if (!me) return;
+    if (me.latitude != null && me.longitude != null) {
+      lat = me.latitude; lng = me.longitude;
+      $('locStatus').textContent = 'Using your saved location (' + lat.toFixed(4) + ', ' + lng.toFixed(4) + ').';
+    }
+    $('expiryTime').min = nowLocalInput(0);
+    $('expiryTime').value = nowLocalInput(3);
+    $('address').value = me.address || '';
+    previewRisk();
+    loadAll();
+    setInterval(loadAll, 30000);
+  })();
+
+  // ---------- Location ----------
+  $('locBtn').addEventListener('click', function () {
+    guarded(async function () {
+      const p = await getLocation();
+      lat = p.lat; lng = p.lng;
+      $('locStatus').textContent = 'Location set: ' + lat.toFixed(4) + ', ' + lng.toFixed(4);
+    });
+  });
+
+  // ---------- AI feature #1: image check ----------
+  $('image').addEventListener('change', function () {
+    const f = $('image').files[0];
+    aiNote = null;
+    $('aiBox').innerHTML = '';
+    if (!f) return;
+    if (f.size > 5 * 1024 * 1024) { toast('Image is too large (max 5 MB).', 'danger'); $('image').value = ''; return; }
+    $('aiBox').innerHTML = '<div class="small-muted">Checking the photo with AI...</div>';
+    guarded(async function () {
+      const fd = new FormData();
+      fd.append('image', f);
+      const r = await api('/api/ai/analyze-image', { method: 'POST', body: fd });
+      aiNote = r.note || null;
+      if (!r.aiUsed) {
+        $('aiBox').innerHTML = '<div class="alert alert-secondary py-2 mb-0 small">' + esc(r.note || 'AI check unavailable.') + '</div>';
+        return;
+      }
+      if (r.foodName && !$('foodName').value.trim()) $('foodName').value = r.foodName;
+      if (r.foodType && FOOD_TYPE_LABEL[r.foodType]) $('foodType').value = r.foodType;
+      const notFood = r.isFood === false;
+      $('aiBox').innerHTML = '<div class="alert alert-' + (notFood ? 'warning' : 'info') + ' py-2 mb-0 small">' +
+        (notFood ? '<strong>This photo may not show food.</strong> ' : '<strong>AI suggestion filled in.</strong> ') +
+        esc(r.note || '') + ' <em>Please check the details - a photo cannot prove food is safe.</em></div>';
+      previewRisk();
+    }).then(function () {
+      if ($('aiBox').textContent.indexOf('Checking') === 0) $('aiBox').innerHTML = '';
+    });
+  });
+
+  // ---------- AI feature #3: expiry risk preview ----------
+  function previewRisk() {
+    clearTimeout(riskTimer);
+    riskTimer = setTimeout(async function () {
+      const exp = $('expiryTime').value;
+      if (!exp) { $('riskPreview').innerHTML = ''; return; }
+      try {
+        const r = await api('/api/ai/risk?foodType=' + encodeURIComponent($('foodType').value) + '&expiryTime=' + encodeURIComponent(exp));
+        $('riskPreview').innerHTML = riskBadge(r.risk) + ' <span class="small-muted">' + esc(r.reason) + '</span>';
+      } catch (e) { $('riskPreview').innerHTML = ''; }
+    }, 300);
+  }
+  $('expiryTime').addEventListener('input', previewRisk);
+  $('foodType').addEventListener('change', previewRisk);
+
+  // ---------- Submit (create or update) ----------
+  $('donationForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    guarded(async function () {
+      const fields = {
+        foodName: $('foodName').value, quantity: $('quantity').value, foodType: $('foodType').value,
+        expiryTime: $('expiryTime').value, address: $('address').value
+      };
+      if (editingId) {
+        await api('/api/donations/' + editingId, { method: 'PUT', body: fields });
+        toast('Donation updated.');
+        resetForm();
+      } else {
+        const fd = new FormData();
+        Object.keys(fields).forEach(function (k) { fd.append(k, fields[k]); });
+        if (lat != null && lng != null) { fd.append('latitude', lat); fd.append('longitude', lng); }
+        if (aiNote) fd.append('aiNote', aiNote);
+        const f = $('image').files[0];
+        if (f) fd.append('image', f);
+        await api('/api/donations', { method: 'POST', body: fd });
+        toast('Donation posted - NGOs nearby can now see it.');
+        resetForm();
+      }
+      loadAll();
+    });
+  });
+
+  function resetForm() {
+    editingId = null; aiNote = null;
+    $('donationForm').reset();
+    $('aiBox').innerHTML = '';
+    $('formTitle').textContent = 'Post a food donation';
+    $('submitBtn').textContent = 'Post donation';
+    $('cancelEditBtn').classList.add('d-none');
+    $('imageBlock').classList.remove('d-none');
+    $('locBlock').classList.remove('d-none');
+    $('expiryTime').value = nowLocalInput(3);
+    $('address').value = me.address || '';
+    previewRisk();
+  }
+  $('cancelEditBtn').addEventListener('click', resetForm);
+
+  // ---------- Lists ----------
+  let myDonations = [];
+  async function loadAll() {
+    await guarded(async function () {
+      myDonations = await api('/api/donations/mine');
+      renderMine();
+      const reqs = await api('/api/requests/incoming');
+      renderIncoming(reqs);
+    });
+  }
+
+  function renderMine() {
+    const box = $('myList');
+    if (!myDonations.length) { box.innerHTML = emptyState('No donations yet. Post your first one!'); return; }
+    box.innerHTML = myDonations.map(function (d) {
+      const editable = d.status === 'AVAILABLE' || d.status === 'EXPIRED';
+      return '<div class="card shadow-sm donation-card"><div class="card-body"><div class="row g-3">' +
+        '<div class="col-4">' + (d.image ? '<img class="thumb" src="' + esc(d.image) + '" alt="Photo of ' + esc(d.foodName) + '">' : '<div class="no-img small">No photo</div>') + '</div>' +
+        '<div class="col-8">' +
+          '<div class="d-flex justify-content-between align-items-start gap-2"><h6 class="food-name mb-1">' + esc(d.foodName) + '</h6>' + statusBadge(d.status) + '</div>' +
+          '<div class="small">' + esc(d.quantity) + ' servings &middot; ' + esc(FOOD_TYPE_LABEL[d.foodType] || d.foodType) + '</div>' +
+          '<div class="small-muted">' + esc(d.address) + '</div>' +
+          '<div class="small mt-1">Expires ' + fmtDateTime(d.expiryTime) + ' &middot; <strong data-expiry="' + esc(d.expiryTime) + '"></strong></div>' +
+          '<div class="mt-1">' + riskBadge(d.riskLevel) + '</div>' +
+          (editable ? '<div class="mt-2 d-flex gap-2"><button class="btn btn-sm btn-outline-primary" onclick="startEdit(' + d.id + ')">Edit</button>' +
+                      '<button class="btn btn-sm btn-outline-danger" onclick="removeDonation(' + d.id + ')">Delete</button></div>' : '') +
+        '</div></div></div></div>';
+    }).join('');
+    refreshCountdowns();
+  }
+
+  function renderIncoming(reqs) {
+    const pending = reqs.filter(function (r) { return r.status === 'PENDING'; }).length;
+    const badge = $('pendingCount');
+    badge.textContent = pending; badge.classList.toggle('d-none', pending === 0);
+    const box = $('incomingList');
+    if (!reqs.length) { box.innerHTML = emptyState('No NGO requests yet.'); return; }
+    box.innerHTML = reqs.map(function (r) {
+      const d = r.donation;
+      const vol = r.delivery ? '<div class="small mt-1">Volunteer: <strong>' + esc(r.delivery.volunteer.name) + '</strong> &middot; ' + statusBadge(r.delivery.status) + '</div>' : '';
+      return '<div class="card shadow-sm"><div class="card-body">' +
+        '<div class="d-flex justify-content-between align-items-start gap-2"><div><strong class="food-name">' + esc(d.foodName) + '</strong> (' + esc(d.quantity) + ' servings)</div>' + statusBadge(r.status) + '</div>' +
+        '<div class="small mt-1">Requested by <strong>' + esc(r.ngo.name) + '</strong>' + (r.ngo.phone ? ' &middot; ' + esc(r.ngo.phone) : '') + '</div>' +
+        '<div class="small-muted">' + fmtDateTime(r.requestDate) + '</div>' + vol +
+        (r.status === 'PENDING' ? '<div class="mt-2 d-flex gap-2"><button class="btn btn-sm btn-success" onclick="decide(' + r.id + ',\'approve\')">Approve</button>' +
+                                   '<button class="btn btn-sm btn-outline-danger" onclick="decide(' + r.id + ',\'reject\')">Reject</button></div>' : '') +
+        '</div></div>';
+    }).join('');
+  }
+
+  function decide(id, action) {
+    guarded(async function () {
+      await api('/api/requests/' + id + '/' + action, { method: 'PUT' });
+      toast(action === 'approve' ? 'Approved - the admin will assign a volunteer.' : 'Request rejected.');
+      loadAll();
+    });
+  }
+
+  function startEdit(id) {
+    const d = myDonations.find(function (x) { return x.id === id; });
+    if (!d) return;
+    editingId = id;
+    $('foodName').value = d.foodName; $('quantity').value = d.quantity; $('foodType').value = d.foodType;
+    const ex = String(d.expiryTime || '').slice(0, 16);
+    $('expiryTime').value = ex > nowLocalInput(0) ? ex : nowLocalInput(3);   // keep old expiry if still in the future
+    $('address').value = d.address;
+    $('formTitle').textContent = 'Edit donation';
+    $('submitBtn').textContent = 'Update donation';
+    $('cancelEditBtn').classList.remove('d-none');
+    $('imageBlock').classList.add('d-none');
+    $('locBlock').classList.add('d-none');
+    if (ex <= nowLocalInput(0)) toast('This donation had expired - set a new expiry time, then click Update.', 'info');
+    previewRisk();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function removeDonation(id) {
+    if (!confirm('Delete this donation?')) return;
+    guarded(async function () {
+      await api('/api/donations/' + id, { method: 'DELETE' });
+      toast('Donation deleted.');
+      loadAll();
+    });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Volunteer - MealBridge</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="css/style.css" rel="stylesheet">
+</head>
+<body>
+<nav class="navbar navbar-mb px-3">
+  <span class="navbar-brand fw-bold">MealBridge <small class="fw-normal">/ Volunteer</small></span>
+  <span class="d-flex align-items-center gap-3">
+    <span class="navbar-text" id="userName"></span>
+    <button class="btn btn-outline-light btn-sm" onclick="logout()">Logout</button>
+  </span>
+</nav>
+
+<main class="container py-4" style="max-width: 820px">
+  <div id="banner"></div>
+  <h5 class="mb-3">My pickups &amp; deliveries</h5>
+  <div id="list" class="vstack gap-3"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="js/app.js"></script>
+<script>
+  const $ = function (id) { return document.getElementById(id); };
+  let knownIds = null;
+
+  (async function init() {
+    const me = await requireRole('VOLUNTEER');
+    if (!me) return;
+    load();
+    setInterval(load, 20000);           // new assignments appear here without a reload
+  })();
+
+  async function load() {
+    await guarded(async function () {
+      const list = await api('/api/deliveries/mine');
+
+      // Simple "notification": tell the volunteer when a new job shows up.
+      const ids = list.map(function (d) { return d.id; });
+      if (knownIds !== null) {
+        const fresh = ids.filter(function (id) { return knownIds.indexOf(id) < 0; });
+        if (fresh.length) toast('New pickup assigned to you!', 'info');
+      }
+      knownIds = ids;
+
+      const active = list.filter(function (d) { return d.status !== 'DELIVERED'; }).length;
+      $('banner').innerHTML = active
+        ? '<div class="alert alert-success">You have <strong>' + active + '</strong> active job' + (active > 1 ? 's' : '') + '.</div>'
+        : '<div class="alert alert-secondary">No active jobs. You will see new assignments here.</div>';
+
+      if (!list.length) { $('list').innerHTML = emptyState('Nothing assigned yet.'); return; }
+      $('list').innerHTML = list.map(function (d) {
+        const f = d.donation, n = d.ngo;
+        let action = '';
+        if (d.status === 'ASSIGNED') action = '<button class="btn btn-warning" onclick="step(' + d.id + ',\'pickup\')">Mark as picked up</button>';
+        if (d.status === 'PICKED_UP') action = '<button class="btn btn-success" onclick="step(' + d.id + ',\'deliver\')">Mark as delivered</button>';
+        return '<div class="card shadow-sm"><div class="card-body">' +
+          '<div class="d-flex justify-content-between align-items-start gap-2"><h6 class="food-name mb-0">' + esc(f.foodName) + ' (' + esc(f.quantity) + ' servings)</h6>' + statusBadge(d.status) + '</div>' +
+          '<div class="small mt-2"><strong>Pick up from:</strong> ' + esc(f.donor.name) + (f.donor.phone ? ' &middot; ' + esc(f.donor.phone) : '') + '<br>' +
+            esc(f.address) + mapsLink(f.latitude, f.longitude, 'open in maps') + '</div>' +
+          '<div class="small mt-2"><strong>Deliver to:</strong> ' + (n ? esc(n.name) + (n.phone ? ' &middot; ' + esc(n.phone) : '') + '<br>' + esc(n.address || '') + mapsLink(n.latitude, n.longitude, 'open in maps') : '-') + '</div>' +
+          '<div class="small mt-2">Food expires ' + fmtDateTime(f.expiryTime) + ' &middot; <strong data-expiry="' + esc(f.expiryTime) + '"></strong> ' + riskBadge(f.riskLevel) + '</div>' +
+          (d.pickupTime ? '<div class="small-muted">Picked up ' + fmtDateTime(d.pickupTime) + '</div>' : '') +
+          (d.deliveryTime ? '<div class="small-muted">Delivered ' + fmtDateTime(d.deliveryTime) + '</div>' : '') +
+          (action ? '<div class="mt-3">' + action + '</div>' : '') +
+          '</div></div>';
+      }).join('');
+      refreshCountdowns();
+    });
+  }
+
+  function step(id, what) {
+    guarded(async function () {
+      await api('/api/deliveries/' + id + '/' + what, { method: 'PUT' });
+      toast(what === 'pickup' ? 'Marked as picked up.' : 'Marked as delivered. Thank you!');
+      load();
+    });
+  }
+</script>
+</body>
+</html>

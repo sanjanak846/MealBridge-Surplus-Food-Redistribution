@@ -1,0 +1,8 @@
+target/
+uploads/
+.vscode/
+*.iml
+.idea/
+data/
+# never commit keys or passwords
+application-local.properties
