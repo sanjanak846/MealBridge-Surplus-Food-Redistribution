@@ -11,32 +11,27 @@ Built as a Software Engineering course project with Spring Boot, MySQL (or H2) a
 ### 1. AI image check: photo in, food details out
 The donor picks a food photo and the AI suggests the name and type.
 
-![AI suggestion filled in](docs/screenshots/01-ai-suggestion.png)
+![AI Suggestion](https://raw.githubusercontent.com/sanjanak846/MealBridge-Surplus-Food-Redistribution/main/screenshots/01-ai-suggestion.png)
 
 ### 2. Donation posted
 The completed form and the donation listed under **My donations**.
 
-![Donation posted](docs/screenshots/02-donation-posted.png)
+![Donation Posted](https://raw.githubusercontent.com/sanjanak846/MealBridge-Surplus-Food-Redistribution/main/screenshots/02-donation-posted.png)
 
 ### 3. NGO view with the AI photo note
 The NGO sees the donation card with the saved **AI photo note**.
 
-![NGO card with AI note](docs/screenshots/03-ngo-ai-note.png)
+![NGO AI Note](https://raw.githubusercontent.com/sanjanak846/MealBridge-Surplus-Food-Redistribution/main/screenshots/03-ngo-ai-note.png)
 
 ### 4. Non-food photo warning
 If the photo may not be food, the donor sees an amber warning.
 
-![Non-food warning](docs/screenshots/04-non-food-warning.png)
+![Non Food Warning](https://raw.githubusercontent.com/sanjanak846/MealBridge-Surplus-Food-Redistribution/main/screenshots/04-non-food-warning.png)
 
-### 5. Fallback when the AI is unavailable
-If there is no key or the AI service is busy, the donor fills in the form by hand.
-
-![Fallback message](docs/screenshots/05-fallback-message.png)
-
-### 6. NGO nearby food: match score and expiry risk
+### 5. NGO nearby food: match score and expiry risk
 Each card shows distance, a 0 to 100 match score and a Low, Medium or High risk badge.
 
-![Match score and risk](docs/screenshots/06-ngo-match-score.png)
+![NGO Match Score](https://raw.githubusercontent.com/sanjanak846/MealBridge-Surplus-Food-Redistribution/main/screenshots/06-ngo-match-score.png)
 
 ---
 
