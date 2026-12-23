@@ -238,4 +238,4 @@ Covers the match score, expiry risk, image-reply parsing and distance formula. M
 
 ## Team
 
-Software Engineering course project by **Sanjana** and **[teammate name]**.
+Software Engineering course project by **Sanjana** and **Yuvasri**.
